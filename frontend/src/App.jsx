@@ -1,74 +1,178 @@
-import { useEffect, useState } from 'react'
-import api from './services/api'
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { Toaster } from 'react-hot-toast'
+
+import { AuthProvider, useAuth } from './context/AuthContext'
+import { CartProvider } from './context/CartContext'
+import { SocketProvider } from './context/SocketContext'
+import ProtectedRoute from './components/ProtectedRoute'
+import DashboardLayout from './layouts/DashboardLayout'
+import LoadingSpinner from './components/common/LoadingSpinner'
+
+import Login from './pages/auth/Login'
+import Register from './pages/auth/Register'
+import ChangePassword from './pages/auth/ChangePassword'
+
+import StudentDashboard from './pages/student/StudentDashboard'
+import StudentMenu from './pages/student/StudentMenu'
+import Cart from './pages/student/Cart'
+import Checkout from './pages/student/Checkout'
+import Payment from './pages/student/Payment'
+import MyOrders from './pages/student/MyOrders'
+import StudentFeedback from './pages/student/Feedback'
+import StudentAnnouncements from './pages/student/Announcements'
+
+import StaffDashboard from './pages/staff/StaffDashboard'
+import StaffOrders from './pages/staff/Orders'
+import StaffAnnouncements from './pages/staff/Announcements'
+
+import AdminDashboard from './pages/admin/AdminDashboard'
+import MenuManagement from './pages/admin/MenuManagement'
+import UserManagement from './pages/admin/UserManagement'
+import OrderManagement from './pages/admin/OrderManagement'
+import AnnouncementManagement from './pages/admin/AnnouncementManagement'
+import Analytics from './pages/admin/Analytics'
+
+import MenuAvailability from './pages/shared/MenuAvailability'
+import FeedbackManagement from './pages/shared/FeedbackManagement'
+
+// Prevent logged-in users from opening login/register
+function PublicRoute({ children }) {
+  const { user, loading } = useAuth()
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC]">
+        <LoadingSpinner size="lg" label="Loading..." />
+      </div>
+    )
+  }
+
+  if (user) {
+    if (user.mustChangePassword) {
+      return <Navigate to="/change-password" replace />
+    }
+    return <Navigate to={`/${user.role}/dashboard`} replace />
+  }
+
+  return children
+}
 
 function App() {
-  const [status, setStatus] = useState('Connecting...')
-
-  useEffect(() => {
-    const checkConnection = async () => {
-      try {
-        const response = await api.get('/health')
-
-        setStatus(
-          response.data.success
-            ? 'Connected'
-            : 'Disconnected'
-        )
-      } catch (error) {
-        setStatus('Connection Failed')
-      }
-    }
-
-    checkConnection()
-  }, [])
-
   return (
-    <div className="min-h-screen flex items-center 
-                    justify-center bg-gray-100 p-4">
+    <BrowserRouter>
+      <AuthProvider>
+        <SocketProvider>
+          <CartProvider>
+            <Toaster position="top-right" />
 
-      <div className="bg-white p-8 rounded-xl 
-                      shadow-md w-full max-w-lg">
+            <Routes>
+              {/* Default Route */}
+              <Route path="/" element={<Navigate to="/login" replace />} />
 
-        <h1 className="text-2xl font-bold 
-                       text-primary text-center">
-          Canteen Management System
-        </h1>
+              {/* Public Routes */}
+              <Route
+                path="/login"
+                element={
+                  <PublicRoute>
+                    <Login />
+                  </PublicRoute>
+                }
+              />
 
-        <p className="text-center text-gray-500 mt-2">
-          Phase 1 - Project Setup
-        </p>
+              <Route
+                path="/register"
+                element={
+                  <PublicRoute>
+                    <Register />
+                  </PublicRoute>
+                }
+              />
 
-        <div className="mt-8 space-y-4">
+              {/* Protected Password Change Route */}
+              <Route
+                element={
+                  <ProtectedRoute
+                    allowedRoles={['student', 'staff', 'admin']}
+                    allowPasswordChangePage
+                  />
+                }
+              >
+                <Route path="/change-password" element={<ChangePassword />} />
+              </Route>
 
-          <div className="flex justify-between">
-            <span>React Frontend</span>
-            <span className="text-green-600">
-              Running
-            </span>
-          </div>
+              {/* Student Routes */}
+              <Route element={<ProtectedRoute allowedRoles={['student']} />}>
+                <Route element={<DashboardLayout />}>
+                  <Route
+                    path="/student/dashboard"
+                    element={<StudentDashboard />}
+                  />
+                  <Route path="/student/menu" element={<StudentMenu />} />
+                  <Route path="/student/cart" element={<Cart />} />
+                  <Route path="/student/checkout" element={<Checkout />} />
+                  <Route path="/student/payment" element={<Payment />} />
+                  <Route path="/student/orders" element={<MyOrders />} />
+                  <Route
+                    path="/student/feedback"
+                    element={<StudentFeedback />}
+                  />
+                  <Route
+                    path="/student/announcements"
+                    element={<StudentAnnouncements />}
+                  />
+                </Route>
+              </Route>
 
-          <div className="flex justify-between">
-            <span>Tailwind CSS</span>
-            <span className="text-green-600">
-              Configured
-            </span>
-          </div>
+              {/* Staff Routes */}
+              <Route element={<ProtectedRoute allowedRoles={['staff']} />}>
+                <Route element={<DashboardLayout />}>
+                  <Route path="/staff/dashboard" element={<StaffDashboard />} />
+                  <Route path="/staff/orders" element={<StaffOrders />} />
+                  <Route
+                    path="/staff/menu-availability"
+                    element={<MenuAvailability />}
+                  />
+                  <Route
+                    path="/staff/feedback"
+                    element={<FeedbackManagement />}
+                  />
+                  <Route
+                    path="/staff/announcements"
+                    element={<StaffAnnouncements />}
+                  />
+                </Route>
+              </Route>
 
-          <div className="flex justify-between">
-            <span>Backend & Database</span>
-            <span className={
-              status === 'Connected'
-                ? 'text-green-600'
-                : 'text-red-600'
-            }>
-              {status}
-            </span>
-          </div>
+              {/* Admin Routes */}
+              <Route element={<ProtectedRoute allowedRoles={['admin']} />}>
+                <Route element={<DashboardLayout />}>
+                  <Route path="/admin/dashboard" element={<AdminDashboard />} />
+                  <Route path="/admin/orders" element={<OrderManagement />} />
+                  <Route path="/admin/menu" element={<MenuManagement />} />
+                  <Route
+                    path="/admin/menu-availability"
+                    element={<MenuAvailability />}
+                  />
+                  <Route path="/admin/users" element={<UserManagement />} />
+                  <Route
+                    path="/admin/feedback"
+                    element={<FeedbackManagement />}
+                  />
+                  <Route
+                    path="/admin/announcements"
+                    element={<AnnouncementManagement />}
+                  />
+                  <Route path="/admin/analytics" element={<Analytics />} />
+                </Route>
+              </Route>
 
-        </div>
-
-      </div>
-    </div>
+              {/* Invalid URL */}
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </CartProvider>
+        </SocketProvider>
+      </AuthProvider>
+    </BrowserRouter>
   )
 }
 

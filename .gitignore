@@ -1,21 +1,79 @@
 # Dependencies
 node_modules/
+.pnp
+.pnp.js
 
-# Environment variables
+# Environment variables & secrets
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.cert
+*.crt
 
-# Build files
+# Build outputs
 dist/
+dist-ssr/
 build/
+.vite/
+.cache/
 
 # Logs
+logs/
 *.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
 
-# Editor
-.vscode/
+# Local uploads (keep placeholder SVGs if tracked)
+backend/uploads/menu/*
+!backend/uploads/menu/placeholders/
+backend/uploads/announcements/*
+!backend/uploads/**/.gitkeep
 
-# Operating system
+# Testing & coverage
+coverage/
+.nyc_output/
+
+# Editor & IDE files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+*.sublime-workspace
+*.sublime-project
+
+# Operating System files
 .DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
 Thumbs.db
+Desktop.ini
+
+# Misc & temp files
+*.local
+*.tmp
+*.temp
+*.pid
+*.seed
+*.pid.lock
+
+Desktop.ini
+
+# Misc & temp files
+*.local
+*.tmp
+*.temp
+*.pid
+*.seed
+*.pid.lock
