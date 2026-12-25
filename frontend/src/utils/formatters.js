@@ -1,3 +1,5 @@
+import { ASSET_BASE_URL } from '../config/env'
+
 export const formatCurrency = (amount) => {
   const num = Number(amount)
   if (!Number.isFinite(num)) return '₹0.00'
@@ -78,13 +80,9 @@ export const resolveAssetUrl = (relativePath, options = {}) => {
     return relativePath
   }
 
-  const assetBase =
-    import.meta.env.VITE_ASSET_URL ||
-    (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '')
-
   const normalizedPath = relativePath.startsWith('/')
     ? relativePath
     : `/${relativePath}`
 
-  return `${assetBase}${normalizedPath}`
+  return `${ASSET_BASE_URL}${normalizedPath}`
 }

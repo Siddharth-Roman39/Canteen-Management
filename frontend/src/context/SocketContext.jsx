@@ -1,19 +1,13 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { io } from 'socket.io-client'
 import { useAuth } from './AuthContext'
+import { SOCKET_BASE_URL } from '../config/env'
 
 const SocketContext = createContext({
   socket: null,
   connected: false,
   reconnectTick: 0
 })
-
-const getSocketBaseUrl = () => {
-  return (
-    import.meta.env.VITE_SOCKET_URL ||
-    (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '')
-  )
-}
 
 export function SocketProvider({ children }) {
   const { user } = useAuth()
@@ -27,7 +21,7 @@ export function SocketProvider({ children }) {
       return undefined
     }
 
-    const socketInstance = io(getSocketBaseUrl(), {
+    const socketInstance = io(SOCKET_BASE_URL, {
       auth: { token },
       transports: ['websocket', 'polling'],
       reconnection: true,
