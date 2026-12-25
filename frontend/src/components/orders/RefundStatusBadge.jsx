@@ -1,14 +1,19 @@
 import StatusBadge from '../common/StatusBadge'
 
 const REFUND_CONFIG = {
+  not_required: { label: 'No Refund', variant: 'neutral' },
   not_requested: { label: 'No Refund', variant: 'neutral' },
-  pending: { label: 'Refund Pending', variant: 'warning' },
-  refunded: { label: 'Refunded', variant: 'success' },
+  pending: { label: 'Refund Initiated', variant: 'warning' },
+  processing: { label: 'Refund Processing', variant: 'warning' },
+  processed: { label: 'Refund Completed', variant: 'success' },
+  refunded: { label: 'Refund Completed', variant: 'success' },
   failed: { label: 'Refund Failed', variant: 'danger' }
 }
 
 function RefundStatusBadge({ status }) {
-  if (!status || status === 'not_requested') return null
+  if (!status || status === 'not_requested' || status === 'not_required') {
+    return null
+  }
   const config = REFUND_CONFIG[status] || {
     label: status,
     variant: 'neutral'

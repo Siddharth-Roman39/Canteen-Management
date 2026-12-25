@@ -85,6 +85,14 @@ function OrderDetailsModal({
             {payment?.refundReference && (
               <p className="text-xs text-[#16A34A] truncate">
                 Refund Ref: {payment.refundReference}
+                {payment.refundAmount > 0
+                  ? ` (${formatCurrency(payment.refundAmount)})`
+                  : ''}
+              </p>
+            )}
+            {payment?.refundStatus === 'failed' && payment?.refundError && (
+              <p className="text-xs text-[#DC2626] truncate">
+                Refund Error: {payment.refundError}
               </p>
             )}
           </div>

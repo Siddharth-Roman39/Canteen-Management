@@ -1,89 +1,78 @@
 # Canteen Management System (MERN Stack)
 
-A full-stack College Canteen Management System built with React, Vite, Tailwind CSS v4, Recharts, Node.js, Express, Socket.IO, PDFKit, and MongoDB Atlas.
+A full-stack College Canteen Management System built with React, Vite, Tailwind CSS v4, Recharts, Node.js, Express, Socket.IO, PDFKit, Razorpay, Cloudinary, and MongoDB Atlas.
 
 ## Completed Features
 
-### Phase 1: UI, Menu & User Management
-- Student registration, common role-based login (Student, Staff, Admin), JWT persistence, `tokenVersion` session invalidation, and mandatory temporary password changes (`/change-password`).
-- Reusable responsive `DashboardLayout` with collapsible mobile drawer, active route indicators, and role-protected nested routes.
-- Admin Menu Management (CRUD, local image upload up to 5 MB with magic-byte validation, soft deletion).
-- Shared Staff & Admin Menu Availability management.
-- Admin User Management (create Staff/Admin accounts, activate/deactivate accounts, reset Staff passwords).
-
-### Phase 2: Cart, Checkout & Order Management
-- Per-student `localStorage` cart (`CartContext`), server-side price & availability validation, special instructions (up to 500 chars), and idempotent pending order creation.
-- Provider-abstracted `paymentService` + `mockPaymentProvider` (`PAYMENT_PROVIDER=mock`, disabled in production).
-- Atomic daily pickup tokens (`Counter` model, `Asia/Kolkata` timezone, `#001` daily reset).
-- Validated order lifecycle (`pending_payment -> placed -> preparing -> prepared -> completed`, plus `cancelled` with reason and automatic mock refund).
-- Authenticated Socket.IO real-time synchronization across Student, Staff, and Admin.
-- Authenticated A4 PDF bill download (`GET /api/invoices/:orderId`) via PDFKit.
-
-### Phase 3: Feedback, Announcements & Analytics
-- **Feedback System**: Five-category interactive star rating submission (Students), real-time Staff/Admin unread inbox, Mark as Read (soft archive preserving historical ratings), and rate-limited submission.
-- **Announcements**: Priority-based announcements (`high`, `medium`, `low`) with optional image uploads (`backend/uploads/announcements/`), optional expiry dates, Staff publish & view, Admin full CRUD + publish/unpublish + soft delete, and live Socket.IO updates.
-- **Admin Analytics & Reports**: MongoDB aggregation pipelines in `Asia/Kolkata` timezone with Recharts visualizations (revenue trend, daily order volume, order status distribution, category sales, best-selling items, peak ordering hours, feedback averages, rating distribution), fulfilment time metrics, date range filters, and formula-injection-safe CSV exports (`sales`, `orders`, `products`, `feedback`).
+- **Authentication & Security**: Student registration, common role-based login (Student, Staff, Admin), JWT with `tokenVersion` session revocation, mandatory temporary password changes, `helmet` security headers, `compression`, `express-rate-limit` (named import), and strict RBAC.
+- **Menu & Image Management**: Admin CRUD, Staff/Admin live availability toggle, Cloudinary uploads (`canteen-management/menu`, `canteen-management/announcements`, max 5 MB, JPEG/PNG/WebP magic-byte validation), safe replacement/cleanup, and backward-compatible local placeholder SVGs.
+- **Cart, Checkout & Ordering**: Per-student `localStorage` cart, server-side price/availability validation, special instructions, atomic daily pickup tokens (`Asia/Kolkata` timezone), and validated status transitions (`pending_payment -> placed -> preparing -> prepared -> completed`, plus `cancelled`).
+- **Payments, Webhooks & Refunds**:
+  - Provider-abstracted `paymentService` supporting `PAYMENT_PROVIDER=mock` (dev only) and `PAYMENT_PROVIDER=razorpay` (Test Mode).
+  - Server-side HMAC-SHA256 signature verification + Razorpay payment capture verification.
+  - Durable idempotent webhook endpoint (`POST /api/payments/webhook`) verified against `RAZORPAY_WEBHOOK_SECRET` using raw request body and `WebhookEvent` deduplication (`x-razorpay-event-id`).
+  - Supported webhook events: `payment.captured`, `payment.failed`, `order.paid`, `refund.created`, `refund.processed`, `refund.failed`.
+  - Real Razorpay Test Mode refunds (`speed: 'normal'`) on cancelled paid orders with pre-refund reconciliation, idempotency keys, and out-of-order status protection.
+  - Excess captured payment recording and payment-status reconciliation endpoint (`POST /api/payments/reconcile`).
+- **Real-Time Sync**: Authenticated Socket.IO rooms (`user:{id}`, `role:staff`, `role:admin`, `authenticated:menu`) synchronizing orders, payments, refunds, menu availability, feedback, and announcements.
+- **PDF Bills**: Authenticated A4 PDF downloads (`GET /api/invoices/:orderId`) generated from saved order/payment snapshots.
+- **Feedback, Announcements & Analytics**: Five-category feedback with Staff/Admin unread inbox, priority announcements with optional expiry, MongoDB-aggregated Admin Analytics with Recharts, and formula-injection-safe CSV exports.
 
 ## Environment Variables
 
-`backend/.env` (see `backend/.env.example`):
+### `backend/.env` (see `backend/.env.example`)
 - `PORT=5000`
-- `MONGO_URI=<your-mongodb-atlas-uri>`
-- `CLIENT_URL=http://localhost:5173`
-- `JWT_SECRET=<your-jwt-secret>`
 - `NODE_ENV=development`
-- `PAYMENT_PROVIDER=mock` (switch to `razorpay` for Razorpay Test Mode)
-- `RAZORPAY_KEY_ID=`
-- `RAZORPAY_KEY_SECRET=`
+- `MONGO_URI=<your-mongodb-atlas-uri>`
+- `CLIENT_URL=http://localhost:5173` (comma-separated origins supported in production)
+- `JWT_SECRET=<your-jwt-secret>`
+- `PAYMENT_PROVIDER=mock` (set to `razorpay` for Razorpay Test Mode)
+- `RAZORPAY_KEY_ID=<rzp_test_...>`
+- `RAZORPAY_KEY_SECRET=<your-secret>`
 - `RAZORPAY_CURRENCY=INR`
-- `CLOUDINARY_CLOUD_NAME=`
-- `CLOUDINARY_API_KEY=`
-- `CLOUDINARY_API_SECRET=`
+- `RAZORPAY_WEBHOOK_SECRET=<your-webhook-secret>`
+- `CLOUDINARY_CLOUD_NAME=<your-cloud-name>`
+- `CLOUDINARY_API_KEY=<your-api-key>`
+- `CLOUDINARY_API_SECRET=<your-api-secret>`
 
-`frontend/.env`:
+### `frontend/.env` (see `frontend/.env.example`)
 - `VITE_API_URL=http://localhost:5000/api`
-
-## Optional Cloudinary Image Migration
-
-To preview migrating legacy local images in `backend/uploads/` to Cloudinary without modifying records:
-
-```bash
-cd backend
-npm run migrate:cloudinary -- --dry-run
-```
-
-To execute the migration (original local files are preserved):
-
-```bash
-cd backend
-npm run migrate:cloudinary
-```
+- `VITE_SOCKET_URL=http://localhost:5000`
+- `VITE_ASSET_URL=http://localhost:5000`
 
 ## Running Locally
 
-### Backend
 ```bash
+# Backend
 cd backend
 npm install
 npm run dev
-```
 
-Optional development seed scripts:
-```bash
-npm run seed:admin
-npm run seed:menu
-```
-
-### Frontend
-```bash
+# Frontend
 cd frontend
 npm install
 npm run dev
 ```
 
-### Build & Lint
+Optional scripts (backend):
 ```bash
-cd frontend
-npm run lint
-npm run build
+npm run seed:admin
+npm run seed:menu
+npm run migrate:cloudinary -- --dry-run
 ```
+
+## Cloudinary Permissions
+The API key used for `CLOUDINARY_API_KEY` must have **Create/Upload**, **Update**, and **Delete** permissions for `canteen-management/menu` and `canteen-management/announcements`.
+
+## Razorpay Webhook Setup (After Deployment)
+1. Deploy backend to Render and note the public HTTPS URL.
+2. In **Razorpay Dashboard → Settings → Webhooks**, add:
+   `https://<your-backend-domain>/api/payments/webhook`
+3. Set a dedicated Webhook Secret and save it as `RAZORPAY_WEBHOOK_SECRET` in Render.
+4. Enable events: `payment.captured`, `payment.failed`, `order.paid`, `refund.created`, `refund.processed`, `refund.failed`.
+
+## Deployment Overview
+- **Database**: MongoDB Atlas
+- **Images**: Cloudinary
+- **Backend (Render)**: Root dir `backend`, Build `npm install`, Start `npm start`, set all backend env vars.
+- **Frontend (Vercel)**: Root dir `frontend`, Build `npm run build`, Output `dist` (includes `frontend/vercel.json` for SPA rewrites), set `VITE_API_URL`, `VITE_SOCKET_URL`, `VITE_ASSET_URL`.

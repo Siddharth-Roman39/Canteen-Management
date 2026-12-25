@@ -12,12 +12,13 @@ node_modules/
 *.cert
 *.crt
 
-# Build outputs
+# Build & deployment caches
 dist/
 dist-ssr/
 build/
 .vite/
 .cache/
+.vercel/
 
 # Logs
 logs/
@@ -28,7 +29,7 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-# Local uploads (keep placeholder SVGs if tracked)
+# Local uploads (keep placeholder SVGs and .gitkeep)
 backend/uploads/menu/*
 !backend/uploads/menu/placeholders/
 backend/uploads/announcements/*
@@ -58,16 +59,6 @@ coverage/
 .Trashes
 ehthumbs.db
 Thumbs.db
-Desktop.ini
-
-# Misc & temp files
-*.local
-*.tmp
-*.temp
-*.pid
-*.seed
-*.pid.lock
-
 Desktop.ini
 
 # Misc & temp files
