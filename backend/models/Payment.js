@@ -10,10 +10,24 @@ export const CAPTURE_STATUSES = [
 ]
 export const REFUND_STATUSES = [
   'not_requested',
+  'not_required',
   'pending',
+  'processing',
+  'processed',
   'refunded',
   'failed'
 ]
+
+const excessPaymentSchema = new mongoose.Schema(
+  {
+    providerPaymentId: { type: String, required: true, trim: true },
+    amountPaise: { type: Number, required: true, min: 0 },
+    currency: { type: String, default: 'INR' },
+    capturedAt: { type: Date, default: Date.now },
+    reconciled: { type: Boolean, default: false }
+  },
+  { _id: false }
+)
 
 const paymentSchema = new mongoose.Schema(
   {
@@ -80,6 +94,10 @@ const paymentSchema = new mongoose.Schema(
       type: Boolean,
       default: false
     },
+    excessPayments: {
+      type: [excessPaymentSchema],
+      default: []
+    },
     failureReason: {
       type: String,
       default: null,
@@ -88,7 +106,7 @@ const paymentSchema = new mongoose.Schema(
     refundStatus: {
       type: String,
       enum: REFUND_STATUSES,
-      default: 'not_requested'
+      default: 'not_required'
     },
     refundAmount: {
       type: Number,
@@ -104,6 +122,25 @@ const paymentSchema = new mongoose.Schema(
       type: String,
       default: null,
       trim: true
+    },
+    refundReason: {
+      type: String,
+      default: null,
+      trim: true
+    },
+    refundIdempotencyKey: {
+      type: String,
+      default: null,
+      trim: true
+    },
+    refundError: {
+      type: String,
+      default: null,
+      trim: true
+    },
+    refundRequestedAt: {
+      type: Date,
+      default: null
     },
     paidAt: {
       type: Date,
@@ -131,6 +168,13 @@ paymentSchema.index(
   {
     unique: true,
     partialFilterExpression: { providerPaymentId: { $type: 'string' } }
+  }
+)
+paymentSchema.index(
+  { refundReference: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { refundReference: { $type: 'string' } }
   }
 )
 paymentSchema.index(

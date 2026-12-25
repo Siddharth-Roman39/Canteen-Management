@@ -3,7 +3,10 @@ import Order from '../models/Order.js'
 import Payment from '../models/Payment.js'
 import MenuItem from '../models/MenuItem.js'
 import { generateOrderNumber, getKolkataDateString } from './tokenService.js'
-import { refundPaymentIfPaid } from './paymentService.js'
+import {
+  refundPaymentIfPaid,
+  initiateRazorpayRefund
+} from './paymentService.js'
 
 const MAX_ITEM_QUANTITY = 20
 
@@ -347,6 +350,7 @@ export const cancelOrderWithRefund = async ({
 
       refundPayment = await refundPaymentIfPaid({
         orderId: updated._id,
+        reason: trimmedReason,
         session
       })
 
@@ -358,6 +362,22 @@ export const cancelOrderWithRefund = async ({
     })
   } finally {
     await session.endSession()
+  }
+
+  // Trigger real Razorpay refund API outside the MongoDB transaction
+  if (
+    refundPayment &&
+    refundPayment.provider === 'razorpay' &&
+    refundPayment.refundStatus === 'pending'
+  ) {
+    refundPayment = await initiateRazorpayRefund({
+      paymentId: refundPayment._id,
+      reason: trimmedReason
+    })
+    cancelledOrder = await Order.findById(orderId)
+      .populate('studentId', 'name email')
+      .populate('paymentId')
+      .lean()
   }
 
   return { order: cancelledOrder, payment: refundPayment }

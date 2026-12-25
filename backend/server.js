@@ -2,6 +2,8 @@ import express from 'express'
 import http from 'http'
 import dotenv from 'dotenv'
 import cors from 'cors'
+import helmet from 'helmet'
+import compression from 'compression'
 import mongoose from 'mongoose'
 import path from 'path'
 import { fileURLToPath } from 'url'
@@ -17,6 +19,7 @@ import invoiceRoutes from './routes/invoiceRoutes.js'
 import feedbackRoutes from './routes/feedbackRoutes.js'
 import announcementRoutes from './routes/announcementRoutes.js'
 import analyticsRoutes from './routes/analyticsRoutes.js'
+import { handleRazorpayWebhook } from './controllers/webhookController.js'
 import { ensureAllUploadDirs } from './services/imageStorageService.js'
 import { initSocketServer } from './sockets/socketServer.js'
 
@@ -30,16 +33,42 @@ const __dirname = path.dirname(__filename)
 const app = express()
 const httpServer = http.createServer(app)
 
-// Middleware
+// Trust first proxy (required for Render / reverse proxy rate limiting & IP detection)
+if (process.env.NODE_ENV === 'production') {
+  app.set('trust proxy', 1)
+}
+
+// Security headers & response compression
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' }
+  })
+)
+app.use(compression())
+
+// CORS configuration
+const allowedOrigins = (process.env.CLIENT_URL || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean)
+
 app.use(
   cors({
-    origin: process.env.CLIENT_URL
+    origin: allowedOrigins.length === 1 ? allowedOrigins[0] : allowedOrigins
   })
 )
 
-app.use(express.json())
+// Razorpay webhook MUST receive the unparsed raw request body BEFORE express.json()
+app.post(
+  '/api/payments/webhook',
+  express.raw({ type: 'application/json', limit: '1mb' }),
+  handleRazorpayWebhook
+)
 
-// Serve uploaded files statically
+// Standard JSON body parsing with explicit size limit
+app.use(express.json({ limit: '1mb' }))
+
+// Serve uploaded files statically (legacy local images & placeholders)
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')))
 
 // API Routes
@@ -82,11 +111,24 @@ app.use('/api', (req, res) => {
 
 // Centralized error handler
 app.use((err, req, res, next) => {
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid JSON payload'
+    })
+  }
+
   console.error('Unhandled error:', err.message)
 
-  res.status(err.statusCode || 500).json({
+  const statusCode = err.statusCode || err.status || 500
+  const message =
+    statusCode < 500 || process.env.NODE_ENV !== 'production'
+      ? err.message || 'Internal server error'
+      : 'Internal server error'
+
+  res.status(statusCode).json({
     success: false,
-    message: err.statusCode ? err.message : 'Internal server error'
+    message
   })
 })
 
@@ -102,7 +144,7 @@ const startServer = async () => {
     await ensureAllUploadDirs()
     await connectDB()
 
-    httpServer.listen(PORT, () => {
+    httpServer.listen(PORT, '0.0.0.0', () => {
       console.log(`Server running on port ${PORT}`)
     })
   } catch (error) {

@@ -147,7 +147,7 @@ export const getFinancialSummary = async (start, end, provider) => {
       {
         $match: {
           provider,
-          refundStatus: 'refunded',
+          refundStatus: { $in: ['processed', 'refunded'] },
           refundedAt: { $gte: start, $lte: end }
         }
       },
@@ -244,7 +244,7 @@ export const getSalesTrend = async (range) => {
       {
         $match: {
           provider,
-          refundStatus: 'refunded',
+          refundStatus: { $in: ['processed', 'refunded'] },
           refundedAt: { $gte: start, $lte: end }
         }
       },

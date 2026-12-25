@@ -4,9 +4,14 @@ import { socketAuthMiddleware } from './socketAuth.js'
 let ioInstance = null
 
 export const initSocketServer = (httpServer) => {
+  const allowedOrigins = (process.env.CLIENT_URL || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean)
+
   ioInstance = new Server(httpServer, {
     cors: {
-      origin: process.env.CLIENT_URL,
+      origin: allowedOrigins.length === 1 ? allowedOrigins[0] : allowedOrigins,
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE']
     }
   })

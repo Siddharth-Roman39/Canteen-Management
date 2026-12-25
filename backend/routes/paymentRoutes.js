@@ -1,4 +1,5 @@
 import express from 'express'
+import { rateLimit } from 'express-rate-limit'
 import {
   getPaymentConfig,
   createPayment,
@@ -17,12 +18,24 @@ import { protect, authorize } from '../middleware/authMiddleware.js'
 
 const router = express.Router()
 
+const paymentActionLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many payment requests. Please try again later.'
+  }
+})
+
 router.use(protect)
 
 router.get('/config', authorize('student'), getPaymentConfig)
 
 router.post(
   '/create',
+  paymentActionLimiter,
   authorize('student'),
   createPaymentValidator,
   createPayment
@@ -30,6 +43,7 @@ router.post(
 
 router.post(
   '/verify',
+  paymentActionLimiter,
   authorize('student'),
   verifyPaymentValidator,
   verifyPayment
@@ -37,6 +51,7 @@ router.post(
 
 router.post(
   '/reconcile',
+  paymentActionLimiter,
   authorize('student'),
   reconcilePaymentValidator,
   reconcilePayment
@@ -44,6 +59,7 @@ router.post(
 
 router.post(
   '/mock/confirm',
+  paymentActionLimiter,
   authorize('student'),
   mockPaymentActionValidator,
   confirmMock
@@ -51,6 +67,7 @@ router.post(
 
 router.post(
   '/mock/fail',
+  paymentActionLimiter,
   authorize('student'),
   mockPaymentActionValidator,
   failMock

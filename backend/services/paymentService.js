@@ -6,6 +6,16 @@ import { allocateDailyToken } from './tokenService.js'
 import * as mockPaymentProvider from './payments/mockPaymentProvider.js'
 import * as razorpayPaymentProvider from './payments/razorpayPaymentProvider.js'
 
+const REFUND_STATUS_RANK = {
+  not_required: 0,
+  not_requested: 0,
+  pending: 1,
+  processing: 2,
+  failed: 2,
+  processed: 3,
+  refunded: 3
+}
+
 export const getActiveProviderName = () =>
   (process.env.PAYMENT_PROVIDER || 'mock').trim().toLowerCase()
 
@@ -113,7 +123,7 @@ export const createPaymentForOrder = async ({ orderId, studentId, student = null
     throw error
   }
 
-  // Reuse existing pending payment for the SAME provider and amount to avoid duplicate gateway orders
+  // Reuse existing pending payment for the same provider and amount to avoid duplicate gateway orders
   const existingPending = await Payment.findOne({
     orderId: order._id,
     provider: providerName,
@@ -148,7 +158,8 @@ export const createPaymentForOrder = async ({ orderId, studentId, student = null
     currency: providerOrder.currency || 'INR',
     providerOrderId: providerOrder.providerOrderId,
     status: 'pending',
-    captureStatus: providerName === 'razorpay' ? 'authorized' : 'not_applicable'
+    captureStatus: providerName === 'razorpay' ? 'authorized' : 'not_applicable',
+    refundStatus: 'not_required'
   })
 
   order.paymentId = payment._id
@@ -212,11 +223,13 @@ const revalidateOrderItemsAvailabilityAndPrice = async (order) => {
   }
 }
 
-const finalizeCapturedPaymentAndOrder = async ({
+export const finalizeCapturedPaymentAndOrder = async ({
   orderId,
   paymentId,
   studentId,
   providerPaymentId,
+  amountPaise = null,
+  currency = 'INR',
   paidAt,
   confirmationReason
 }) => {
@@ -227,19 +240,72 @@ const finalizeCapturedPaymentAndOrder = async ({
     throw error
   }
 
+  // If order is already confirmed or cancelled, check for idempotency or excess payment
   if (existingOrder.status !== 'pending_payment') {
     const paid = await Payment.findOne({
       orderId: existingOrder._id,
       status: 'successful'
-    }).lean()
+    })
+
     if (paid) {
+      if (
+        providerPaymentId &&
+        paid.providerPaymentId &&
+        paid.providerPaymentId !== providerPaymentId
+      ) {
+        const alreadyRecorded = (paid.excessPayments || []).some(
+          (ep) => ep.providerPaymentId === providerPaymentId
+        )
+        if (!alreadyRecorded) {
+          paid.excessPayments.push({
+            providerPaymentId,
+            amountPaise: Number(amountPaise ?? paid.amountPaise),
+            currency: String(currency || 'INR').toUpperCase(),
+            capturedAt: paidAt || new Date(),
+            reconciled: false
+          })
+          paid.needsReconciliation = true
+          await paid.save()
+        }
+      }
+
       return {
         order: existingOrder.toObject(),
-        payment: paid,
+        payment: paid.toObject(),
         alreadyConfirmed: true,
         needsRefund: Boolean(paid.needsReconciliation)
       }
     }
+
+    // Late captured payment arriving after order was cancelled while unpaid
+    if (existingOrder.status === 'cancelled') {
+      const now = new Date()
+      const updatedPayment = await Payment.findOneAndUpdate(
+        { _id: paymentId, status: { $in: ['pending', 'failed'] } },
+        {
+          $set: {
+            status: 'successful',
+            captureStatus: 'captured',
+            providerPaymentId,
+            paidAt: paidAt || now,
+            needsReconciliation: true,
+            refundStatus: 'pending',
+            refundReason: 'Late captured payment received for cancelled order'
+          }
+        },
+        { returnDocument: 'after' }
+      )
+
+      return {
+        order: existingOrder.toObject(),
+        payment: updatedPayment ? updatedPayment.toObject() : null,
+        alreadyConfirmed: false,
+        needsRefund: true,
+        reconciliationMessage:
+          'Payment was captured after the order was cancelled and has been flagged for refund.'
+      }
+    }
+
     const error = new Error('Order cannot be confirmed in its current state')
     error.statusCode = 409
     throw error
@@ -282,7 +348,6 @@ const finalizeCapturedPaymentAndOrder = async ({
       const now = new Date()
 
       if (!availabilityCheck.ok) {
-        // Payment was already captured at Razorpay — persist it and flag order for refund/reconciliation
         const updatedPayment = await Payment.findOneAndUpdate(
           { _id: paymentId, status: { $in: ['pending', 'failed'] } },
           {
@@ -292,7 +357,8 @@ const finalizeCapturedPaymentAndOrder = async ({
               providerPaymentId,
               paidAt: paidAt || now,
               needsReconciliation: true,
-              refundStatus: 'pending'
+              refundStatus: 'pending',
+              refundReason: `Item unavailable after capture: ${availabilityCheck.reason}`
             }
           },
           { returnDocument: 'after', session }
@@ -417,7 +483,6 @@ export const verifyRazorpayPayment = async ({
     throw error
   }
 
-  // Idempotent return if already confirmed
   if (order.status !== 'pending_payment') {
     const existingSuccessful = await Payment.findOne({
       orderId: order._id,
@@ -502,12 +567,14 @@ export const verifyRazorpayPayment = async ({
   }
 
   if (!razorpayPaymentProvider.isPaymentCaptured(paymentDetails)) {
-    storedPayment.providerPaymentId = razorpayPaymentId
-    storedPayment.status = 'failed'
-    storedPayment.captureStatus = 'failed'
-    storedPayment.failureReason =
-      paymentDetails.error_description || 'Payment was not captured'
-    await storedPayment.save()
+    if (storedPayment.status !== 'successful') {
+      storedPayment.providerPaymentId = razorpayPaymentId
+      storedPayment.status = 'failed'
+      storedPayment.captureStatus = 'failed'
+      storedPayment.failureReason =
+        paymentDetails.error_description || 'Payment was not captured'
+      await storedPayment.save()
+    }
 
     const error = new Error('Payment was not captured. Please check payment status.')
     error.statusCode = 400
@@ -523,6 +590,8 @@ export const verifyRazorpayPayment = async ({
     paymentId: storedPayment._id,
     studentId,
     providerPaymentId: razorpayPaymentId,
+    amountPaise: paymentDetails.amount,
+    currency: paymentDetails.currency,
     paidAt,
     confirmationReason: 'Razorpay Test Mode payment verified and captured'
   })
@@ -580,26 +649,44 @@ export const reconcileRazorpayPaymentStatus = async ({ orderId, studentId }) => 
     storedPayment.providerOrderId
   )
 
-  const capturedPayment = gatewayPayments.find(
+  const capturedPayments = gatewayPayments.filter(
     (p) =>
       razorpayPaymentProvider.isPaymentCaptured(p) &&
       Number(p.amount) === Number(storedPayment.amountPaise) &&
       String(p.currency).toUpperCase() === 'INR'
   )
 
-  if (capturedPayment) {
-    const paidAt = capturedPayment.created_at
-      ? new Date(capturedPayment.created_at * 1000)
+  if (capturedPayments.length > 0) {
+    const primary = capturedPayments[0]
+    const paidAt = primary.created_at
+      ? new Date(primary.created_at * 1000)
       : new Date()
 
     const finalized = await finalizeCapturedPaymentAndOrder({
       orderId: order._id,
       paymentId: storedPayment._id,
       studentId,
-      providerPaymentId: capturedPayment.id,
+      providerPaymentId: primary.id,
+      amountPaise: primary.amount,
+      currency: primary.currency,
       paidAt,
       confirmationReason: 'Razorpay Test Mode payment reconciled and confirmed'
     })
+
+    // Record any extra captured payments safely
+    for (let i = 1; i < capturedPayments.length; i++) {
+      const extra = capturedPayments[i]
+      await finalizeCapturedPaymentAndOrder({
+        orderId: order._id,
+        paymentId: storedPayment._id,
+        studentId,
+        providerPaymentId: extra.id,
+        amountPaise: extra.amount,
+        currency: extra.currency,
+        paidAt: extra.created_at ? new Date(extra.created_at * 1000) : new Date(),
+        confirmationReason: 'Excess captured payment recorded'
+      })
+    }
 
     return {
       status: finalized.order.status,
@@ -629,6 +716,157 @@ export const reconcileRazorpayPaymentStatus = async ({ orderId, studentId }) => 
     order: order.toObject(),
     payment: storedPayment.toObject(),
     message: 'No captured payment found yet. You can safely retry payment.'
+  }
+}
+
+export const applyRefundStatusUpdate = async ({
+  paymentId,
+  refundStatus,
+  refundReference = null,
+  refundAmountPaise = null,
+  refundReason = null,
+  refundError = null,
+  refundedAt = null
+}) => {
+  const payment = await Payment.findById(paymentId)
+  if (!payment) return null
+
+  const currentRank = REFUND_STATUS_RANK[payment.refundStatus] ?? 0
+  const nextRank = REFUND_STATUS_RANK[refundStatus] ?? 0
+
+  // Prevent out-of-order downgrade of an already processed/refunded refund
+  if (currentRank >= 3 && nextRank < 3) {
+    return payment.toObject()
+  }
+
+  if (nextRank >= currentRank || refundStatus === 'failed') {
+    payment.refundStatus = refundStatus
+  }
+  if (refundReference && !payment.refundReference) {
+    payment.refundReference = refundReference
+  }
+  if (refundAmountPaise !== null && Number.isFinite(refundAmountPaise)) {
+    payment.refundAmountPaise = refundAmountPaise
+    payment.refundAmount = Number((refundAmountPaise / 100).toFixed(2))
+  }
+  if (refundReason) {
+    payment.refundReason = String(refundReason).slice(0, 300)
+  }
+  if (refundError) {
+    payment.refundError = String(refundError).slice(0, 300)
+  }
+  if (
+    (refundStatus === 'processed' || refundStatus === 'refunded') &&
+    !payment.refundedAt
+  ) {
+    payment.refundedAt = refundedAt || new Date()
+  }
+
+  await payment.save()
+  return payment.toObject()
+}
+
+export const initiateRazorpayRefund = async ({
+  paymentId,
+  reason = 'Order cancelled'
+}) => {
+  const payment = await Payment.findById(paymentId)
+  if (!payment || payment.provider !== 'razorpay') {
+    return payment ? payment.toObject() : null
+  }
+
+  if (payment.status !== 'successful' || !payment.providerPaymentId) {
+    return payment.toObject()
+  }
+
+  if (
+    payment.refundStatus === 'processed' ||
+    payment.refundStatus === 'refunded'
+  ) {
+    return payment.toObject()
+  }
+
+  const remainingPaise = Math.max(
+    0,
+    Number(payment.amountPaise) - Number(payment.refundAmountPaise || 0)
+  )
+  if (remainingPaise <= 0) {
+    return payment.toObject()
+  }
+
+  const idempotencyKey =
+    payment.refundIdempotencyKey || `ref_${payment._id}_${payment.orderId}`
+
+  // Reconcile existing refunds at Razorpay before issuing a new one
+  try {
+    const existingRefunds = await razorpayPaymentProvider.fetchPaymentRefunds(
+      payment.providerPaymentId
+    )
+    const matched = existingRefunds.find(
+      (r) =>
+        r.id === payment.refundReference ||
+        r.notes?.idempotencyKey === idempotencyKey
+    )
+
+    if (matched) {
+      const mappedStatus =
+        matched.status === 'processed'
+          ? 'processed'
+          : matched.status === 'failed'
+          ? 'failed'
+          : 'processing'
+
+      return applyRefundStatusUpdate({
+        paymentId: payment._id,
+        refundStatus: mappedStatus,
+        refundReference: matched.id,
+        refundAmountPaise: matched.amount,
+        refundReason: reason,
+        refundedAt:
+          matched.status === 'processed' ? new Date() : null
+      })
+    }
+  } catch (err) {
+    console.error('Refund pre-check warning:', err.message)
+  }
+
+  // Mark pending/processing before calling gateway so retries reconcile instead of double-refunding
+  payment.refundStatus = 'processing'
+  payment.refundReason = String(reason).slice(0, 300)
+  payment.refundIdempotencyKey = idempotencyKey
+  payment.refundRequestedAt = payment.refundRequestedAt || new Date()
+  await payment.save()
+
+  try {
+    const refund = await razorpayPaymentProvider.createRefund({
+      razorpayPaymentId: payment.providerPaymentId,
+      amountPaise: remainingPaise,
+      reason,
+      idempotencyKey
+    })
+
+    const mappedStatus =
+      refund.status === 'processed'
+        ? 'processed'
+        : refund.status === 'failed'
+        ? 'failed'
+        : 'processing'
+
+    return applyRefundStatusUpdate({
+      paymentId: payment._id,
+      refundStatus: mappedStatus,
+      refundReference: refund.id,
+      refundAmountPaise: refund.amount,
+      refundReason: reason,
+      refundedAt: refund.status === 'processed' ? new Date() : null
+    })
+  } catch (err) {
+    console.error('Razorpay refund error:', err.message)
+    return applyRefundStatusUpdate({
+      paymentId: payment._id,
+      refundStatus: 'failed',
+      refundError: err.message || 'Refund request failed'
+    })
   }
 }
 
@@ -697,7 +935,8 @@ export const confirmMockPayment = async ({
       currency: 'INR',
       providerOrderId: providerOrder.providerOrderId,
       status: 'pending',
-      captureStatus: 'not_applicable'
+      captureStatus: 'not_applicable',
+      refundStatus: 'not_required'
     })
   }
 
@@ -708,6 +947,8 @@ export const confirmMockPayment = async ({
     paymentId: payment._id,
     studentId,
     providerPaymentId: confirmation.providerPaymentId,
+    amountPaise: payment.amountPaise,
+    currency: 'INR',
     paidAt: confirmation.paidAt,
     confirmationReason: 'Mock payment confirmed'
   })
@@ -757,7 +998,11 @@ export const failMockPayment = async ({
   return { order: order.toObject(), payment: payment ? payment.toObject() : null }
 }
 
-export const refundPaymentIfPaid = async ({ orderId, session = null }) => {
+export const refundPaymentIfPaid = async ({
+  orderId,
+  reason = 'Order cancelled',
+  session = null
+}) => {
   const findQuery = Payment.findOne({ orderId, status: 'successful' })
   if (session) {
     findQuery.session(session)
@@ -768,7 +1013,10 @@ export const refundPaymentIfPaid = async ({ orderId, session = null }) => {
     return null
   }
 
-  if (payment.refundStatus === 'refunded') {
+  if (
+    payment.refundStatus === 'refunded' ||
+    payment.refundStatus === 'processed'
+  ) {
     return payment.toObject()
   }
 
@@ -780,25 +1028,38 @@ export const refundPaymentIfPaid = async ({ orderId, session = null }) => {
     const updated = await Payment.findOneAndUpdate(
       {
         _id: payment._id,
-        refundStatus: { $in: ['not_requested', 'pending'] }
+        refundStatus: { $in: ['not_requested', 'not_required', 'pending'] }
       },
-      { $set: refundData },
+      {
+        $set: {
+          ...refundData,
+          refundStatus: 'processed',
+          refundReason: String(reason).slice(0, 300),
+          refundRequestedAt: new Date()
+        }
+      },
       options
     )
 
     return updated ? updated.toObject() : payment.toObject()
   }
 
-  // For Razorpay-paid orders, real refund processing is deferred — record pending refund state honestly
+  // For Razorpay payments, mark pending inside transaction; external API refund call runs after commit
   const options = { returnDocument: 'after' }
   if (session) options.session = session
 
   const updated = await Payment.findOneAndUpdate(
     {
       _id: payment._id,
-      refundStatus: 'not_requested'
+      refundStatus: { $in: ['not_requested', 'not_required'] }
     },
-    { $set: { refundStatus: 'pending' } },
+    {
+      $set: {
+        refundStatus: 'pending',
+        refundReason: String(reason).slice(0, 300),
+        refundRequestedAt: new Date()
+      }
+    },
     options
   )
 

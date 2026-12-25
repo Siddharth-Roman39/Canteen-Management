@@ -340,11 +340,22 @@ export const cancelOrder = async (req, res) => {
 
     emitOrderCancelled(order, payment)
 
+    const refundMessage =
+      payment?.refundStatus === 'processed' || payment?.refundStatus === 'refunded'
+        ? payment.provider === 'mock'
+          ? 'Order cancelled and mock refund processed'
+          : 'Order cancelled and refund processed'
+        : payment?.refundStatus === 'processing'
+        ? 'Order cancelled and refund initiated'
+        : payment?.refundStatus === 'failed'
+        ? 'Order cancelled; refund request failed and requires retry'
+        : payment
+        ? 'Order cancelled and refund marked pending'
+        : 'Order cancelled successfully'
+
     res.status(200).json({
       success: true,
-      message: payment
-        ? 'Order cancelled and mock refund processed'
-        : 'Order cancelled successfully',
+      message: refundMessage,
       data: order
     })
   } catch (error) {
