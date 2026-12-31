@@ -49,16 +49,17 @@ export function CartProvider({ children }) {
     }
 
     const menuItemId = String(menuItem._id)
-    setItems((prev) => {
-      const existing = prev.find((i) => i.menuItemId === menuItemId)
-      if (existing) {
-        const nextQty = Math.min(MAX_ITEM_QUANTITY, existing.quantity + quantity)
-        if (nextQty === existing.quantity) {
-          toast.error(`Maximum ${MAX_ITEM_QUANTITY} units allowed per item`)
-          return prev
-        }
-        toast.success('Cart updated')
-        return prev.map((i) =>
+    const existing = items.find((i) => i.menuItemId === menuItemId)
+
+    if (existing) {
+      const nextQty = Math.min(MAX_ITEM_QUANTITY, existing.quantity + quantity)
+      if (nextQty === existing.quantity) {
+        toast.error(`Maximum ${MAX_ITEM_QUANTITY} units allowed per item`)
+        return
+      }
+
+      setItems((prev) =>
+        prev.map((i) =>
           i.menuItemId === menuItemId
             ? {
                 ...i,
@@ -66,25 +67,27 @@ export function CartProvider({ children }) {
                 unitPrice: Number(menuItem.price),
                 category: menuItem.category,
                 imageUrl: menuItem.imageUrl,
-                quantity: nextQty
+                quantity: Math.min(MAX_ITEM_QUANTITY, i.quantity + quantity)
               }
             : i
         )
-      }
+      )
+      toast.success('Cart updated')
+      return
+    }
 
-      toast.success('Item added to cart')
-      return [
-        ...prev,
-        {
-          menuItemId,
-          name: menuItem.name,
-          unitPrice: Number(menuItem.price),
-          category: menuItem.category,
-          imageUrl: menuItem.imageUrl || '',
-          quantity: Math.min(MAX_ITEM_QUANTITY, Math.max(1, quantity))
-        }
-      ]
-    })
+    setItems((prev) => [
+      ...prev,
+      {
+        menuItemId,
+        name: menuItem.name,
+        unitPrice: Number(menuItem.price),
+        category: menuItem.category,
+        imageUrl: menuItem.imageUrl || '',
+        quantity: Math.min(MAX_ITEM_QUANTITY, Math.max(1, quantity))
+      }
+    ])
+    toast.success('Item added to cart')
   }
 
   const removeItem = (menuItemId) => {
